@@ -4,6 +4,7 @@ import com.swarupdhavan.appointment_booking_system_prototype.controller.admin.Ad
 import com.swarupdhavan.appointment_booking_system_prototype.dto.DoctorSchedule.*;
 import com.swarupdhavan.appointment_booking_system_prototype.entity.Doctor;
 import com.swarupdhavan.appointment_booking_system_prototype.entity.DoctorSchedule;
+import com.swarupdhavan.appointment_booking_system_prototype.exception.DuplicateResourceException;
 import com.swarupdhavan.appointment_booking_system_prototype.exception.ResourceNotFoundException;
 import com.swarupdhavan.appointment_booking_system_prototype.mapper.AdminDoctorScheduleMapper;
 import com.swarupdhavan.appointment_booking_system_prototype.mapper.DoctorScheduleMapper;
@@ -103,10 +104,18 @@ public class DoctorScheduleService {
 
         Doctor doctor = doctorService.getDoctorByUsername(username);
 
+        validateScheduleOverlap(
+                doctor.getId(),
+                availableDate,
+                startTime,
+                endTime,
+                null
+        );
+
         // to calculate the duration
         int slotDuration = (int) Duration.between(
-                doctorScheduleRequest.getStartTime(),
-                doctorScheduleRequest.getEndTime()
+                startTime,
+                endTime
         ).toMinutes();
 
         doctorSchedule.setDoctor(doctor);
@@ -178,6 +187,15 @@ public class DoctorScheduleService {
         ).toMinutes();
 
         doctorScheduleRecord.setSlotDurationMinutes(slotDuration);
+
+        //check if overlap
+        validateScheduleOverlap(
+                doctorScheduleRecord.getDoctor().getId(),
+                doctorScheduleRecord.getAvailableDate(),
+                doctorScheduleRecord.getStartTime(),
+                doctorScheduleRecord.getEndTime(),
+                doctorScheduleRecord.getId()
+        );
 
         return doctorScheduleMapper.mapToDto(doctorScheduleRecord);
     }
@@ -272,5 +290,37 @@ public class DoctorScheduleService {
         schedule.setIsActive(false);
 
         return adminDoctorScheduleMapper.mapToDto(schedule);
+    }
+
+
+    // to prevent overlapping
+    private void validateScheduleOverlap(
+            UUID doctorId,
+            LocalDate availableDate,
+            LocalTime newStartTime,
+            LocalTime newEndTime,
+            UUID excludedScheduleId
+    ){
+
+        List<DoctorSchedule> existingSchedules =
+                doctorScheduleRepository.findActiveSchedulesByDoctorAndDate(
+                        doctorId,
+                        availableDate
+                );
+
+        boolean isOverlapped = existingSchedules.stream()
+                .filter(schedule ->
+                            excludedScheduleId == null || !schedule.getId().equals(excludedScheduleId)
+                        )
+
+                .anyMatch(schedule ->
+                        newStartTime.isBefore(schedule.getEndTime()) && newEndTime.isAfter(schedule.getStartTime())
+                );
+
+        if (isOverlapped){
+            throw new DuplicateResourceException(
+                    "schedule is overlapping with existing schedule"
+            );
+        }
     }
 }
